@@ -308,7 +308,7 @@ async fn execute(
 
     let mut prepared = prepare(task.kind, &task.id, &course_id_of(task), &open_id, &answers)?;
 
-    if task.kind.needs_media() {
+    if task.kind.needs_media() || has_record_question(&answers) {
         enrich_media(app, task, &answers, &mut prepared).await?;
     }
 
@@ -639,6 +639,18 @@ async fn enrich_media(
         }
     }
     Ok(())
+}
+
+fn has_record_question(answers: &crate::answer::TaskAnswers) -> bool {
+    answers.questions.iter().any(|q| {
+        q.content
+            .get("children")
+            .and_then(|v| v.as_array())
+            .is_some_and(|cs| {
+                cs.iter()
+                    .any(|c| c.get("replyType").and_then(|v| v.as_str()) == Some("record"))
+            })
+    })
 }
 
 fn answer_text(content: &Value) -> Option<String> {

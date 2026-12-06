@@ -48,6 +48,8 @@ enum Cmd {
         redo: bool,
         #[arg(long)]
         include_expired: bool,
+        #[arg(long, value_delimiter = ',')]
+        task_ids: Vec<String>,
     },
     /// 扫描全部课程并完成开放任务
     Auto {
@@ -96,12 +98,14 @@ async fn main() -> anyhow::Result<()> {
             max_tasks,
             redo,
             include_expired,
+            task_ids,
         } => {
             let mut params = json!({
                 "course_instance_id": course,
                 "dry_run": dry_run,
                 "redo_completed": redo,
-                "skip_expired": !include_expired
+                "skip_expired": !include_expired,
+                "task_ids": task_ids
             });
             if let Some(n) = max_tasks {
                 params["max_tasks"] = json!(n);

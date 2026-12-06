@@ -114,11 +114,24 @@ pub fn prepare(
     open_id: &str,
     answers: &crate::answer::TaskAnswers,
 ) -> Result<Prepared> {
+    let has_record = answers.questions.iter().any(|q| {
+        q.content
+            .get("children")
+            .and_then(|v| v.as_array())
+            .is_some_and(|cs| {
+                cs.iter()
+                    .any(|c| c.get("replyType").and_then(|v| v.as_str()) == Some("record"))
+            })
+    });
     let mut prepared = Prepared {
         task_id: task_id.into(),
         course_id: course_id.into(),
         open_id: open_id.into(),
-        submit_type: if kind.needs_media() { 2 } else { 1 },
+        submit_type: if kind.needs_media() || has_record {
+            2
+        } else {
+            1
+        },
         questions: Vec::new(),
         blanks: 0,
         needs: answers.questions.len().max(answers.answers.len()),
@@ -177,7 +190,7 @@ pub fn prepare(
         if q.instance_id.is_empty() {
             bail!("第 {} 题缺少 instanceId", i + 1);
         }
-        let children: Vec<Value> = match kind {
+        let mut children: Vec<Value> = match kind {
             TaskKind::SingleChoice
             | TaskKind::BasicScoopContent
             | TaskKind::BasicScoopContentDropdown
@@ -275,8 +288,33 @@ pub fn prepare(
             TaskKind::Discussion | TaskKind::Unknown => continue,
             TaskKind::Preset => unreachable!(),
         };
-        prepared.blanks += children.len().max(1);
+        let expected = q
+            .content
+            .get("children")
+            .and_then(|v| v.as_array())
+            .map(Vec::len)
+            .unwrap_or(children.len());
+        while children.len() < expected {
+            let reply = q
+                .content
+                .get("children")
+                .and_then(|v| v.get(children.len()))
+                .and_then(|c| c.get("replyType"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("fillblank");
+            children.push(if reply == "record" {
+                json!({"value": [], "isDone": true, "replyCategory": "record", "record": {"url": ""}})
+            } else if reply == "file" {
+                json!({"value": [], "isDone": true, "replyCategory": "file", "record": {"url": ""}})
+            } else {
+                json!({"value": [], "isDone": true, "replyCategory": "objective"})
+            });
+        }
+        prepared.blanks += children.len();
         pairs.push((q.instance_id.clone(), children));
+    }
+    if prepared.blanks == 0 && !pairs.is_empty() {
+        prepared.blanks = 1;
     }
 
     let total_blanks = prepared.blanks;
@@ -294,20 +332,19 @@ pub fn prepare(
     let mut judges = Vec::new();
     for (_, children) in &pairs {
         for c in children {
-            for v in c
+            let v = c
                 .get("value")
                 .and_then(|v| v.as_array())
-                .into_iter()
-                .flatten()
-            {
-                judges.push(json!({
-                    "value": v,
-                    "question_type": map_question(kind),
-                    "reply_type": if kind == TaskKind::MaterialBankedCloze { "bankedcloze" } else { "objective" },
-                    "versions": {"course": 0, "group": 1, "template": 1, "answer": 0, "content": 0},
-                    "payloads": []
-                }));
-            }
+                .and_then(|v| v.first())
+                .cloned()
+                .unwrap_or_default();
+            judges.push(json!({
+                "value": v,
+                "question_type": map_question(kind),
+                "reply_type": if kind == TaskKind::MaterialBankedCloze { "bankedcloze" } else { "objective" },
+                "versions": {"course": 0, "group": 1, "template": 1, "answer": 0, "content": 0},
+                "payloads": []
+            }));
         }
     }
 
