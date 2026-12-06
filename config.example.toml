@@ -1,0 +1,60 @@
+cookie_file = "run/cookies.json"
+
+[account]
+username = ""
+password = ""
+
+[scope]
+include = []
+exclude = []
+include_optional = false
+units = []
+redo_completed = false
+
+[pace]
+task_dwell_min_secs = 25
+task_dwell_max_secs = 90
+media_factor_min = 0.85
+media_factor_max = 1.25
+between_tasks_min_secs = 3
+between_tasks_max_secs = 12
+break_every_tasks = 8
+break_min_secs = 120
+break_max_secs = 300
+max_submits_per_minute = 4
+
+[answers]
+submit_partial = false
+pause_on_zero_score = true
+skip_expired = true
+ai_text = false
+
+[ai]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = ""
+model = "openrouter/free"
+fallback_models = []
+max_attempts = 4
+temperature = 0.7
+max_tokens = 800
+min_words = 0
+
+[study]
+enabled = true
+report_secs = 30
+keepalive_secs = 60
+
+[tts]
+provider = "edge"
+voice = "en-US-AriaNeural"
+rate = "+0%"
+max_secs = 25
+
+[http]
+timeout_secs = 30
+retries = 3
+min_interval_ms = 1200
+cooldown_secs = 120
+# 留空 = 每个会话轮换 UA 与配套 client hints
+user_agent = ""
+
