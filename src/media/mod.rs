@@ -106,6 +106,7 @@ pub async fn publish(
 
 pub async fn report_evaluation(
     http: &Http,
+    course_id: &str,
     unit_id: &str,
     details: &[serde_json::Value],
 ) -> Result<()> {
@@ -113,7 +114,7 @@ pub async fn report_evaluation(
     let r = http
         .post_json(
             &api::voice_evaluation(http),
-            &json!({"block_id": unit_id, "score_details": details}),
+            &json!({"block_id": unit_id, "score_details": details, "course_id": course_id}),
         )
         .await?;
     let ok = r

@@ -586,7 +586,7 @@ pub async fn enrich_media(
                 simple_pdf(&text),
             )
             .await?;
-            attach_record_at(prepared, &q.instance_id, 0, &media.url);
+            attach_record_at(prepared, &q.instance_id, 0, &media.url, "");
             details.push(json!({"url": media.url}));
         }
         return Ok(());
@@ -624,17 +624,38 @@ pub async fn enrich_media(
                 clip.bytes,
             )
             .await?;
-            attach_record_at(prepared, &q.instance_id, idx, &media.url);
+            attach_record_at(prepared, &q.instance_id, idx, &media.url, &text);
+            let words: Vec<Value> = text
+                .split_whitespace()
+                .map(|w| json!({"score": 100, "char": w}))
+                .collect();
             details.push(json!({
                 "url": media.url,
                 "specific_scores": {"total": 100, "accuracy": 100, "integrity": 100, "fluency": 100, "relevance": 100},
-                "recordDetail": {"score": 100, "smooth": 100, "completed": 100, "correctness": 100, "relevance": 100, "audioUrl": media.url}
+                "recordDetail": {
+                    "score": 100,
+                    "smooth": 100,
+                    "completed": 100,
+                    "correctness": 100,
+                    "relevance": 100,
+                    "audioUrl": media.url,
+                    "details": words,
+                    "detailsWords": [],
+                    "comment": "",
+                    "asrDetail": ""
+                },
+                "list": [],
+                "type": 1,
+                "text": text,
+                "score": 100
             }));
         }
     }
     if !details.is_empty() {
         let unit = task.unit_id.clone();
-        if let Err(e) = crate::media::report_evaluation(&app.http, &unit, &details).await {
+        if let Err(e) =
+            crate::media::report_evaluation(&app.http, &course_id_of(task), &unit, &details).await
+        {
             tracing::warn!("语音评测上报失败: {e:#}");
         }
     }

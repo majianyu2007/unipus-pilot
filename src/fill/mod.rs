@@ -356,7 +356,7 @@ pub fn prepare(
                 "value": v,
                 "question_type": map_question(kind),
                 "reply_type": if kind == TaskKind::MaterialBankedCloze { "bankedcloze" } else { reply },
-                "versions": {"course": 0, "group": 1, "template": 1, "answer": 0, "content": 0},
+                "versions": {"course": 0, "group": 1, "template": 1, "answer": 3, "content": 0},
                 "payloads": []
             }));
         }
@@ -373,7 +373,7 @@ pub fn prepare(
         "groupId": task_id,
         "isCompleted": repeat(true, prepared.blanks),
         "thirdPartyJudges": serde_json::to_string(&judges).unwrap_or_else(|_| "[]".into()),
-        "submitType": if kind.needs_media() { 2 } else { 1 },
+        "submitType": if kind == TaskKind::MultiFileUpload { 2 } else { 1 },
         "hideLoading": false,
         "associationGroupId": "",
         "courseId": course_id,
@@ -474,10 +474,16 @@ pub fn validate(
 }
 
 pub fn attach_record(prepared: &mut Prepared, instance_id: &str, url: &str) {
-    attach_record_at(prepared, instance_id, 0, url);
+    attach_record_at(prepared, instance_id, 0, url, "");
 }
 
-pub fn attach_record_at(prepared: &mut Prepared, instance_id: &str, index: usize, url: &str) {
+pub fn attach_record_at(
+    prepared: &mut Prepared,
+    instance_id: &str,
+    index: usize,
+    url: &str,
+    text: &str,
+) {
     if prepared.questions.is_empty() {
         return;
     }
@@ -495,12 +501,21 @@ pub fn attach_record_at(prepared: &mut Prepared, instance_id: &str, index: usize
                     .and_then(|v| v.as_array_mut())
                     .and_then(|a| a.get_mut(index))
                 {
-                    ch["value"] = json!([url]);
-                    ch["record"] = json!({
+                    let words: Vec<Value> = text
+                        .split_whitespace()
+                        .map(|w| json!({"score": 100, "char": w}))
+                        .collect();
+                    let payload = json!({
                         "url": url,
                         "specific_scores": {"total": 100, "accuracy": 100, "integrity": 100, "fluency": 100, "relevance": 100},
-                        "recordDetail": {"score": 100, "smooth": 100, "completed": 100, "correctness": 100, "relevance": 100, "audioUrl": url}
+                        "recordDetail": {
+                            "score": 100, "smooth": 100, "completed": 100, "correctness": 100, "relevance": 100,
+                            "audioUrl": url, "details": words, "detailsWords": [], "comment": "", "asrDetail": ""
+                        },
+                        "list": [], "type": 1, "text": text, "score": 100
                     });
+                    ch["record"] = payload.clone();
+                    ch["payload"] = payload;
                 } else {
                     answer["record"]["url"] = json!(url);
                 }
@@ -508,6 +523,7 @@ pub fn attach_record_at(prepared: &mut Prepared, instance_id: &str, index: usize
             }
         }
     }
+    refresh_judges(prepared);
     if let Some(qs) = prepared
         .body
         .get_mut("quesDatas")
@@ -515,6 +531,49 @@ pub fn attach_record_at(prepared: &mut Prepared, instance_id: &str, index: usize
     {
         *qs = prepared.questions.clone();
     }
+}
+
+fn refresh_judges(prepared: &mut Prepared) {
+    let versions = json!({"course": 0, "group": 1, "template": 1, "answer": 3, "content": 0});
+    let mut judges = Vec::new();
+    for q in &prepared.questions {
+        let raw = q.get("answer").and_then(|v| v.as_str()).unwrap_or("{}");
+        let Ok(answer) = serde_json::from_str::<Value>(raw) else {
+            continue;
+        };
+        let Some(children) = answer.get("children").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        for child in children {
+            if child.get("replyCategory").and_then(|v| v.as_str()) == Some("record") {
+                let payload = child.get("payload").cloned().unwrap_or(Value::Null);
+                judges.push(json!({
+                    "value": "",
+                    "question_type": "basic-oral",
+                    "reply_type": "record",
+                    "specific_scores": payload.get("specific_scores").cloned().unwrap_or(Value::Null),
+                    "versions": versions,
+                    "payloads": if payload.is_null() { vec![] } else { vec![payload] }
+                }));
+            } else {
+                let value = child
+                    .get("value")
+                    .and_then(|v| v.as_array())
+                    .and_then(|v| v.first())
+                    .cloned()
+                    .unwrap_or_default();
+                judges.push(json!({
+                    "value": value,
+                    "question_type": "basic",
+                    "reply_type": "objective",
+                    "versions": versions,
+                    "payloads": []
+                }));
+            }
+        }
+    }
+    prepared.body["thirdPartyJudges"] =
+        json!(serde_json::to_string(&judges).unwrap_or_else(|_| "[]".into()));
 }
 
 use itertools::Itertools;

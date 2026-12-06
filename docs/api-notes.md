@@ -93,7 +93,8 @@
 也可对公网 URL 直接调 `fetch {url,...}`；`data:` URL 会 414。
 
 `[已验证]` 录音评分：`POST /course/api/v3/voiceEvaluation`
-`{block_id: <unitId>, score_details: ["<json>"]}`，每条 `{url, specific_scores, recordDetail}`。客户端上报分数。
+`{block_id: <unitId>, score_details: ["<json>"], course_id}`；响应 `code=0` 的 `data` 为评测 ID。每条 detail 除 `url`、`specific_scores`、`recordDetail` 外可带 `text`、`type:1`、`score` 与逐词 `recordDetail.details`。
+口语提交用 `submitType:1`；`thirdPartyJudges` 的录音项为 `{value:"", reply_type:"record", specific_scores, payloads:[detail]}`。
 
 `[已验证]` 播放器原始链路（备选）：`zt.unipus.cn/soe/api/acquire|release|log` + `TencentSOE-0.1.3.js`（TC3 签名，STS 凭证）。
 
