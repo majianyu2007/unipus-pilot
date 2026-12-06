@@ -440,12 +440,12 @@ impl StudyTimer {
         let handle = tokio::spawn(async move {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(every)).await;
-                if crate::study::report(&app, &course, &task_id, every)
-                    .await
-                    .is_ok()
-                {
-                    sent += every;
-                    eprintln!("study[{task_id}] +{sent}s");
+                let elapsed = loop_started.elapsed().as_secs();
+                let reported = counter.load(std::sync::atomic::Ordering::Relaxed);
+                let due = elapsed.saturating_sub(reported);
+                if due >= every && report_retry(&loop_app, &loop_course, &loop_task, due).await {
+                    counter.fetch_add(due, std::sync::atomic::Ordering::Relaxed);
+                    eprintln!("study[{loop_task}] +{due}s");
                 }
             }
         });
@@ -475,11 +475,71 @@ impl StudyTimer {
     }
 }
 
-async fn dwell(app: &App, task: &crate::model::Task) {
-    let base = app.cfg.pace.task_dwell_min_secs;
-    let max = app.cfg.pace.task_dwell_max_secs;
-    let mut d = between(base, max);
-    if task.kind.needs_media() {
+async fn report_retry(app: &App, course: &str, task: &str, secs: u64) -> bool {
+    for attempt in 0..2 {
+        if crate::study::report(app, course, task, secs).await.is_ok() {
+            return true;
+        }
+        if attempt == 0 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+    false
+}
+
+fn planned_seconds(app: &App, expected: u64) -> u64 {
+    if !app.cfg.pace.calibrate_duration || expected == 0 {
+        return 0;
+    }
+    let mut rng = rand::rng();
+    let factor =
+        rng.random_range(app.cfg.pace.duration_factor_min..=app.cfg.pace.duration_factor_max);
+    (expected as f32 * factor).round() as u64
+}
+
+async fn duration_targets(
+    app: &App,
+    course_id: &str,
+    tasks: &[crate::model::Task],
+) -> HashMap<String, u64> {
+    if !app.cfg.pace.calibrate_duration {
+        return HashMap::new();
+    }
+    let mut counts: HashMap<String, u64> = HashMap::new();
+    for task in tasks {
+        *counts.entry(task.unit_id.clone()).or_default() += 1;
+    }
+    let durations = match crate::catalog::overview(app, course_id, crate::engine::now()).await {
+        Ok(view) => view
+            .units
+            .into_iter()
+            .map(|u| (u.id, u.duration as u64))
+            .collect(),
+        Err(_) => HashMap::new(),
+    };
+    distribute_targets(&counts, &durations)
+}
+
+fn distribute_targets(
+    counts: &HashMap<String, u64>,
+    durations: &HashMap<String, u64>,
+) -> HashMap<String, u64> {
+    let mut out = HashMap::new();
+    for (unit, count) in counts {
+        if let Some(duration) = durations.get(unit).filter(|d| **d > 0) {
+            out.insert(unit.clone(), duration / count);
+        }
+    }
+    out
+}
+
+async fn dwell(app: &App, task: &crate::model::Task, planned: u64) -> u64 {
+    let base = between(
+        app.cfg.pace.task_dwell_min_secs,
+        app.cfg.pace.task_dwell_max_secs,
+    );
+    let mut wanted = planned.max(base.as_secs());
+    if task.kind.needs_media() && planned == 0 {
         let mut rng = rand::rng();
         let factor =
             rng.random_range(app.cfg.pace.media_factor_min..=app.cfg.pace.media_factor_max);
