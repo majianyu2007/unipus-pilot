@@ -557,7 +557,7 @@ async fn dwell(app: &App, task: &crate::model::Task, planned: u64) -> u64 {
     wanted
 }
 
-async fn enrich_media(
+pub async fn enrich_media(
     app: &App,
     task: &crate::model::Task,
     answers: &crate::answer::TaskAnswers,

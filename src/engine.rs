@@ -485,7 +485,20 @@ impl Engine {
                 let as_text = params.get("text").and_then(Value::as_bool).unwrap_or(false);
                 if method == "POST" {
                     let body = params.get("body").cloned().unwrap_or_else(|| json!({}));
-                    Ok(app.http.post_json(&url, &body).await?)
+                    let headers: Vec<(String, String)> = params
+                        .get("headers")
+                        .and_then(Value::as_object)
+                        .map(|m| {
+                            m.iter()
+                                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let headers: Vec<(&str, &str)> = headers
+                        .iter()
+                        .map(|(k, v)| (k.as_str(), v.as_str()))
+                        .collect();
+                    Ok(app.http.post_json_headers(&url, &body, &headers).await?)
                 } else if as_text {
                     let text = app.http.get_text(&url).await?;
                     Ok(json!({"len": text.len(), "text": text}))

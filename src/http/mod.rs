@@ -427,7 +427,7 @@ impl Http {
     }
 
     pub async fn get(&self, url: &str) -> Result<Response> {
-        self.send(Method::GET, url, None).await
+        self.send(Method::GET, url, None, &[]).await
     }
 
     pub async fn get_json(&self, url: &str) -> Result<Value> {
@@ -447,9 +447,23 @@ impl Http {
     }
 
     pub async fn post_json<T: Serialize + ?Sized>(&self, url: &str, body: &T) -> Result<Value> {
+        self.post_json_headers(url, body, &[]).await
+    }
+
+    pub async fn post_json_headers<T: Serialize + ?Sized>(
+        &self,
+        url: &str,
+        body: &T,
+        headers: &[(&str, &str)],
+    ) -> Result<Value> {
         let bytes = serde_json::to_vec(body)?;
         let resp = self
-            .send(Method::POST, url, Some((bytes, "application/json")))
+            .send(
+                Method::POST,
+                url,
+                Some((bytes, "application/json")),
+                headers,
+            )
             .await?;
         let status = resp.status();
         let text = resp.text().await?;
@@ -598,6 +612,7 @@ impl Http {
         method: Method,
         url: &str,
         body: Option<(Vec<u8>, &str)>,
+        headers: &[(&str, &str)],
     ) -> Result<Response> {
         let url = Url::parse(url)?;
         let host = url.host_str().unwrap_or_default().to_string();
@@ -629,6 +644,9 @@ impl Http {
             {
                 request = request.header("u-platform", "2").header("u-app-id", "1501");
             }
+        }
+        for (k, v) in headers {
+            request = request.header(*k, *v);
         }
         if let Some((bytes, mime)) = body {
             request = request

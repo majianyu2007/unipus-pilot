@@ -96,8 +96,18 @@ fn question(
         "progress": {},
         "record": {"url": record_url.unwrap_or("")}
     });
+    let mut course = course_answer(group, qid, children.len(), info);
+    if let Some(items) = course.get_mut("isObjective").and_then(|v| v.as_array_mut()) {
+        for (i, child) in children.iter().enumerate() {
+            let objective =
+                child.get("replyCategory").and_then(|v| v.as_str()) == Some("objective");
+            if let Some(slot) = items.get_mut(i) {
+                *slot = json!(objective);
+            }
+        }
+    }
     json!({
-        "courseAnswer": course_answer(group, qid, children.len(), info),
+        "courseAnswer": course,
         "courseAnswerMap": course_answer_map,
         "instanceId": qid,
         "answer": serde_json::to_string(&answer).unwrap_or_default(),
@@ -338,10 +348,14 @@ pub fn prepare(
                 .and_then(|v| v.first())
                 .cloned()
                 .unwrap_or_default();
+            let reply = c
+                .get("replyCategory")
+                .and_then(|v| v.as_str())
+                .unwrap_or("objective");
             judges.push(json!({
                 "value": v,
                 "question_type": map_question(kind),
-                "reply_type": if kind == TaskKind::MaterialBankedCloze { "bankedcloze" } else { "objective" },
+                "reply_type": if kind == TaskKind::MaterialBankedCloze { "bankedcloze" } else { reply },
                 "versions": {"course": 0, "group": 1, "template": 1, "answer": 0, "content": 0},
                 "payloads": []
             }));
@@ -481,6 +495,7 @@ pub fn attach_record_at(prepared: &mut Prepared, instance_id: &str, index: usize
                     .and_then(|v| v.as_array_mut())
                     .and_then(|a| a.get_mut(index))
                 {
+                    ch["value"] = json!([url]);
                     ch["record"] = json!({
                         "url": url,
                         "specific_scores": {"total": 100, "accuracy": 100, "integrity": 100, "fluency": 100, "relevance": 100},

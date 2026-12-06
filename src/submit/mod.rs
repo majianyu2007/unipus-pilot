@@ -31,6 +31,10 @@ pub async fn submit(http: &Http, prepared: &Prepared) -> Result<SubmitResult> {
     ensure_writable_course(&prepared.course_id)?;
     let engine = crate::model::engine_of(&prepared.course_id).0;
     let v = http.post_json(&api::submit(http), &prepared.body()).await?;
+    eprintln!(
+        "SUBMIT_RAW {}",
+        serde_json::to_string(&v).unwrap_or_default()
+    );
     interpret(v, engine)
 }
 

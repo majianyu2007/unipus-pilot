@@ -110,12 +110,20 @@ pub async fn report_evaluation(
     details: &[serde_json::Value],
 ) -> Result<()> {
     let details: Vec<String> = details.iter().map(|d| d.to_string()).collect();
-    http.post_json(
-        &api::voice_evaluation(http),
-        &json!({"block_id": unit_id, "score_details": details}),
-    )
-    .await
-    .map(|_| ())
+    let r = http
+        .post_json(
+            &api::voice_evaluation(http),
+            &json!({"block_id": unit_id, "score_details": details}),
+        )
+        .await?;
+    let ok = r
+        .get("code")
+        .and_then(|v| v.as_i64())
+        .is_some_and(|c| c == 0 || c == 1);
+    if !ok {
+        eprintln!("语音评测上报失败: {r}");
+    }
+    Ok(())
 }
 
 fn urlencode(s: &str) -> String {
