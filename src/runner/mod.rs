@@ -251,9 +251,13 @@ async fn execute(
     let planned = planned_seconds(app, expected_secs);
     if dry_run {
         return match prepare(task.kind, &task.id, &course_id_of(task), &open_id, &answers) {
-            Ok(p) => Ok(Outcome::Done(format!(
-                "预演：答案 {} 个，需要 {} 个，预计停留 {}s",
+            Ok(p) if p.complete() || app.cfg.answers.submit_partial => Ok(Outcome::Done(format!(
+                "预演：已填 {} 个空（{} 题），预计停留 {}s",
                 p.blanks, p.needs, planned
+            ))),
+            Ok(p) => Ok(Outcome::Skipped(format!(
+                "预演：答案空白，已填 {} 个空（{} 题）",
+                p.blanks, p.needs
             ))),
             Err(e) => Ok(Outcome::Skipped(format!("dry-run: {e:#}"))),
         };
@@ -310,7 +314,7 @@ async fn execute(
 
     if !prepared.complete() && !app.cfg.answers.submit_partial {
         return Ok(Outcome::Skipped(format!(
-            "答案不完整 {}/{}",
+            "答案空白：已填 {} 个空（{} 题）",
             prepared.blanks, prepared.needs
         )));
     }
