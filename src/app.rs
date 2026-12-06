@@ -121,7 +121,9 @@ impl App {
             *self.session.write().await = s;
             Ok(())
         } else {
-            anyhow::bail!("未登录：先调用 login 或导入 cookie")
+            anyhow::bail!(
+                "未登录：先运行 unipus-pilot login（配置账号密码），或调用 login/import_cookies"
+            )
         }
     }
 }
