@@ -381,7 +381,10 @@ pub async fn maybe_ai_text(
 ) -> Result<()> {
     if !matches!(
         kind,
-        TaskKind::Writing | TaskKind::Translation | TaskKind::ShortAnswer
+        TaskKind::Writing
+            | TaskKind::Translation
+            | TaskKind::ShortAnswer
+            | TaskKind::OralPersonalState
     ) {
         return Ok(());
     }
@@ -390,7 +393,7 @@ pub async fn maybe_ai_text(
         .answers
         .iter()
         .any(|a| a.analysis.as_deref().unwrap_or("").trim().len() > 20);
-    if !v3 && has_text {
+    if !v3 && has_text && kind != TaskKind::OralPersonalState {
         return Ok(());
     }
     if !app.cfg.ai.is_configured() {
@@ -403,12 +406,24 @@ pub async fn maybe_ai_text(
     let system = match kind {
         TaskKind::Translation => "你是英语学习者，按题目要求完成翻译，只输出译文正文。",
         TaskKind::ShortAnswer => "你是英语学习者，按题目要求作答，只输出正文。",
+        TaskKind::OralPersonalState => {
+            "你是英语学习者。按题目要求写一段 45-90 秒的英文口语稿，口语化、结构清楚，只输出正文。"
+        }
         _ => "你是英语学习者，按题目要求完成写作，只输出正文。",
     };
     let text = crate::ai::complete(&app.http, &app.cfg.ai, system, &prompt).await?;
+    let text = if kind == TaskKind::OralPersonalState {
+        text.split_whitespace()
+            .take(220)
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        text
+    };
     if answers.answers.is_empty() {
         answers.answers.push(crate::answer::Answer::default());
     }
+    eprintln!("AI oral script len={}", text.len());
     answers.answers[0].analysis = Some(text);
     Ok(())
 }
@@ -603,6 +618,11 @@ pub async fn enrich_media(
                 }
             }
         }
+        if task.kind == TaskKind::OralPersonalState {
+            if let Some(t) = answers.answers.get(i).and_then(|a| a.analysis.clone()) {
+                sentences = vec![(0, t)];
+            }
+        }
         if sentences.is_empty() {
             if let Some(t) = answers
                 .answers
@@ -651,12 +671,18 @@ pub async fn enrich_media(
             }));
         }
     }
+    eprintln!(
+        "enrich details={} kind={:?} qs={}",
+        details.len(),
+        task.kind,
+        answers.questions.len()
+    );
     if !details.is_empty() {
         let unit = task.unit_id.clone();
         if let Err(e) =
             crate::media::report_evaluation(&app.http, &course_id_of(task), &unit, &details).await
         {
-            tracing::warn!("语音评测上报失败: {e:#}");
+            eprintln!("语音评测上报失败: {e:#}");
         }
     }
     Ok(())

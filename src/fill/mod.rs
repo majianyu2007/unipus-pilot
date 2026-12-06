@@ -313,7 +313,12 @@ pub fn prepare(
                 .and_then(|v| v.as_str())
                 .unwrap_or("fillblank");
             children.push(if reply == "record" {
-                json!({"value": [], "isDone": true, "replyCategory": "record", "record": {"url": ""}})
+                let qt = q
+                    .content
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("basic-oral");
+                json!({"value": [], "isDone": true, "replyCategory": "record", "question_type": qt, "reply_type": if qt == "basic-oral" { "record" } else { qt }, "record": {"url": ""}})
             } else if reply == "file" {
                 json!({"value": [], "isDone": true, "replyCategory": "file", "record": {"url": ""}})
             } else {
@@ -549,8 +554,8 @@ fn refresh_judges(prepared: &mut Prepared) {
                 let payload = child.get("payload").cloned().unwrap_or(Value::Null);
                 judges.push(json!({
                     "value": "",
-                    "question_type": "basic-oral",
-                    "reply_type": "record",
+                    "question_type": child.get("question_type").and_then(|v| v.as_str()).unwrap_or("basic-oral"),
+                    "reply_type": child.get("reply_type").and_then(|v| v.as_str()).unwrap_or("record"),
                     "specific_scores": payload.get("specific_scores").cloned().unwrap_or(Value::Null),
                     "versions": versions,
                     "payloads": if payload.is_null() { vec![] } else { vec![payload] }

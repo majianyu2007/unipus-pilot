@@ -16,7 +16,7 @@ async fn main() -> anyhow::Result<()> {
         "course-v2:758cf954f0028fd+nhce_4_vls_3+20240205",
         false,
         1,
-        vec!["7255c11090c224d".into()],
+        vec!["7255c11090e224d".into()],
         vec![],
         true,
         false,
