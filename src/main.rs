@@ -44,6 +44,21 @@ enum Cmd {
         dry_run: bool,
         #[arg(long)]
         max_tasks: Option<usize>,
+        #[arg(long)]
+        redo: bool,
+        #[arg(long)]
+        include_expired: bool,
+    },
+    /// 扫描全部课程并完成开放任务
+    Auto {
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        max_tasks: Option<usize>,
+        #[arg(long)]
+        redo: bool,
+        #[arg(long)]
+        include_expired: bool,
     },
     /// 运行状态
     Status,
@@ -79,16 +94,84 @@ async fn main() -> anyhow::Result<()> {
             course,
             dry_run,
             max_tasks,
+            redo,
+            include_expired,
         } => {
-            let mut params = json!({"course_instance_id": course, "dry_run": dry_run});
+            let mut params = json!({
+                "course_instance_id": course,
+                "dry_run": dry_run,
+                "redo_completed": redo,
+                "skip_expired": !include_expired
+            });
             if let Some(n) = max_tasks {
                 params["max_tasks"] = json!(n);
             }
             print_json(&engine.dispatch("run_course", params).await);
         }
+        Cmd::Auto {
+            dry_run,
+            max_tasks,
+            redo,
+            include_expired,
+        } => auto(&engine, dry_run, max_tasks, redo, include_expired).await,
         Cmd::Status => print_json(&engine.dispatch("run_status", json!({})).await),
     }
     Ok(())
+}
+
+async fn auto(
+    engine: &std::sync::Arc<Engine>,
+    dry_run: bool,
+    max_tasks: Option<usize>,
+    redo: bool,
+    include_expired: bool,
+) {
+    let courses = match engine.dispatch("list_courses", json!({})).await {
+        Ok(v) => v,
+        Err(e) => return print_json(&e),
+    };
+    let empty = Vec::new();
+    let courses = courses["courses"].as_array().unwrap_or(&empty);
+    let mut reports = Vec::new();
+    for course in courses {
+        let Some(resource) = course["resources"].as_array().and_then(|r| r.first()) else {
+            continue;
+        };
+        let cid = resource["instance_id"].as_str().unwrap_or("");
+        let name = course["name"].as_str().unwrap_or(cid);
+        let plan = engine
+            .dispatch(
+                "plan_course",
+                json!({
+                    "course_instance_id": cid,
+                    "redo_completed": redo,
+                    "skip_expired": !include_expired
+                }),
+            )
+            .await;
+        let tasks = plan
+            .as_ref()
+            .ok()
+            .and_then(|v| v["tasks"].as_array())
+            .map(Vec::len)
+            .unwrap_or(0);
+        if tasks == 0 {
+            reports.push(json!({"course": name, "tasks": 0}));
+            continue;
+        }
+        let mut params = json!({
+            "course_instance_id": cid,
+            "dry_run": dry_run,
+            "redo_completed": redo,
+            "skip_expired": !include_expired
+        });
+        if let Some(n) = max_tasks {
+            params["max_tasks"] = json!(n);
+        }
+        let result = engine.dispatch("run_course", params).await;
+        reports.push(json!({"course": name, "tasks": tasks, "result": result}));
+    }
+    print_json(&json!({"courses": reports}));
 }
 
 fn load_config(path: &PathBuf) -> Config {

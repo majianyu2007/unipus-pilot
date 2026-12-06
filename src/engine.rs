@@ -649,7 +649,25 @@ impl Engine {
         let slot = self.slot(sid).await;
         app.clear_stop();
         *slot.run_state.write().await = RunState::Running;
-        let result = crate::runner::run(&app, &cid, dry, max, only, units).await;
+        let redo_completed = params
+            .get("redo_completed")
+            .and_then(Value::as_bool)
+            .unwrap_or(app.cfg.scope.redo_completed);
+        let skip_expired = params
+            .get("skip_expired")
+            .and_then(Value::as_bool)
+            .unwrap_or(app.cfg.answers.skip_expired);
+        let result = crate::runner::run(
+            &app,
+            &cid,
+            dry,
+            max,
+            only,
+            units,
+            redo_completed,
+            skip_expired,
+        )
+        .await;
         *slot.run_state.write().await = match &result {
             Ok(_) => RunState::Finished,
             Err(e) if e.is::<crate::http::RateLimited>() => RunState::Paused,

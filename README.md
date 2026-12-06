@@ -28,7 +28,10 @@ cp config.example.toml config.toml
 # 填账号，或 export UNIPUS_USERNAME / UNIPUS_PASSWORD
 target/debug/unipus-pilot login
 target/debug/unipus-pilot courses
-target/debug/unipus-pilot http --port 8765   # 需 UNIPUS_HTTP_TOKEN
+target/debug/unipus-pilot auto --dry-run   # 先预演全部开放任务
+target/debug/unipus-pilot auto             # 实际完成
+# 结课教材加 --redo --include-expired 重做旧任务
+target/debug/unipus-pilot http --port 8765  # 需 UNIPUS_HTTP_TOKEN
 ```
 
 口语任务优先调用本机 `edge-tts`；macOS 可回退到 `say`，格式转换使用 `ffmpeg`。

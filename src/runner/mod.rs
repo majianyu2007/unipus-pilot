@@ -136,6 +136,8 @@ pub async fn run(
     max_tasks: usize,
     only: Vec<String>,
     units: Vec<String>,
+    redo_completed: bool,
+    skip_expired: bool,
 ) -> Result<Value> {
     crate::submit::ensure_writable_course(course_id)?;
     let opts = PlanOptions {
@@ -146,8 +148,8 @@ pub async fn run(
             units
         },
         task_ids: only,
-        redo_completed: app.cfg.scope.redo_completed,
-        skip_expired: app.cfg.answers.skip_expired,
+        redo_completed,
+        skip_expired,
     };
     let plan = build_plan(&app.http, course_id, &opts, crate::engine::now()).await?;
     let total = plan
