@@ -15,6 +15,14 @@ POST /api/mobile/user_module/{courseId}/{groupId}/duration/
 - `add_study_time` 手动叠加并读回总时长；`get_study_time` 单独读回。
 - 实测上报后读回的 `applied` 曾为 0，增量是否入账待平台读数复核；累计以读数为准。
 
+## 校准与补报
+
+- 运行前读取 `totalAndUnitSituation` 的单元目标时长，按该单元任务数分摊，得到每个任务的期望秒数。
+- 任务停留取 `max(随机下限, 期望秒数 × [pace].duration_factor_*)`，上限 `[pace].max_task_dwell_secs`。
+- 计时器按精确经过秒数累计，停止时补报尾段；实际停留低于期望时，再补报缺口。
+- 补报秒数累计在 `stats.topped_up`，日志输出 `top-up`。
+- 提交放在停留与补报之后，提交时间与学习时长分离。
+
 ## 读回
 
 `GET /api/tla/learningDetail/studyRecord/totalAndUnitSituation?id=<curriculaId>&appUserId=&ssoId=`

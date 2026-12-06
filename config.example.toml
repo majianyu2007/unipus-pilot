@@ -22,6 +22,10 @@ break_every_tasks = 8
 break_min_secs = 120
 break_max_secs = 300
 max_submits_per_minute = 4
+calibrate_duration = true
+duration_factor_min = 0.95
+duration_factor_max = 1.15
+max_task_dwell_secs = 300
 
 [answers]
 submit_partial = false

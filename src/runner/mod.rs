@@ -1,5 +1,7 @@
 //! Course runner: pacing, media/ai enrichment, submit, stop conditions.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -14,6 +16,10 @@ pub struct PaceConfig {
     pub break_min_secs: u64,
     pub break_max_secs: u64,
     pub max_submits_per_minute: u32,
+    pub calibrate_duration: bool,
+    pub duration_factor_min: f32,
+    pub duration_factor_max: f32,
+    pub max_task_dwell_secs: u64,
 }
 
 impl Default for PaceConfig {
@@ -29,6 +35,10 @@ impl Default for PaceConfig {
             break_min_secs: 120,
             break_max_secs: 300,
             max_submits_per_minute: 4,
+            calibrate_duration: true,
+            duration_factor_min: 0.95,
+            duration_factor_max: 1.15,
+            max_task_dwell_secs: 300,
         }
     }
 }
@@ -40,6 +50,7 @@ pub struct RunStats {
     pub failed: u32,
     pub submitted: u32,
     pub zero_score: u32,
+    pub topped_up: u32,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,6 +173,7 @@ pub async fn run(
         plan.skipped.len()
     );
 
+    let targets = duration_targets(app, course_id, &plan.tasks).await;
     let mut pacer = Pacer::new(app.cfg.pace.max_submits_per_minute);
     let mut done = 0usize;
     for (i, task) in plan.tasks.iter().take(total).enumerate() {
@@ -170,7 +182,8 @@ pub async fn run(
             break;
         }
         crate::ui::task_start(i + 1, total, &task.id, &task.name);
-        match execute(app, task, dry_run, &mut pacer).await {
+        let expected = targets.get(&task.unit_id).copied().unwrap_or_default();
+        match execute(app, task, dry_run, expected, &mut pacer).await {
             Ok(Outcome::Done(note)) => {
                 done += 1;
                 app.journal(json!({"task": task.id, "state": "done", "note": note, "ts": crate::engine::now()}));
@@ -207,7 +220,10 @@ pub async fn run(
             .await;
         }
     }
-    Ok(json!({"planned": total, "done": done, "dry_run": dry_run}))
+    if dry_run {
+        eprintln!("预演结束：{done} 个任务答案就绪，正式运行会实际提交");
+    }
+    Ok(json!({"planned": total, "done": done, "prepared": done, "dry_run": dry_run}))
 }
 
 enum Outcome {
@@ -219,6 +235,7 @@ async fn execute(
     app: &std::sync::Arc<App>,
     task: &crate::model::Task,
     dry_run: bool,
+    expected_secs: u64,
     pacer: &mut Pacer,
 ) -> Result<Outcome> {
     let open_id = app.open_id().await;
@@ -231,11 +248,12 @@ async fn execute(
     if ai_required(task.kind, v3, &answers) && !app.cfg.ai.is_configured() {
         return Ok(Outcome::Skipped("需要 AI，但未配置 AI 密钥".into()));
     }
+    let planned = planned_seconds(app, expected_secs);
     if dry_run {
         return match prepare(task.kind, &task.id, &course_id_of(task), &open_id, &answers) {
             Ok(p) => Ok(Outcome::Done(format!(
-                "dry-run: {}/{} 个答案就绪，未调用 AI、上传或提交",
-                p.blanks, p.needs
+                "预演：答案 {} 个，需要 {} 个，预计停留 {}s",
+                p.blanks, p.needs, planned
             ))),
             Err(e) => Ok(Outcome::Skipped(format!("dry-run: {e:#}"))),
         };
@@ -298,8 +316,15 @@ async fn execute(
     }
 
     let timer = StudyTimer::start(app, task);
-    dwell(app, task).await;
-    timer.stop().await;
+    let elapsed = dwell(app, task, planned).await;
+    let elapsed = timer.stop().await.max(elapsed);
+    if planned > elapsed {
+        let missing = planned - elapsed;
+        if report_retry(app, &task.course_id, &task.id, missing).await {
+            app.bump(|s| s.topped_up += missing as u32).await;
+            eprintln!("study[{}] top-up {missing}s", task.id);
+        }
+    }
     pacer.wait().await;
 
     let result = submit(&app.http, &prepared).await?;
@@ -386,19 +411,33 @@ pub async fn maybe_ai_text(
 
 struct StudyTimer {
     handle: Option<tokio::task::JoinHandle<()>>,
+    started: std::time::Instant,
+    sent: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    flush: Option<(std::sync::Arc<App>, String, String)>,
 }
 
 impl StudyTimer {
     fn start(app: &std::sync::Arc<App>, task: &crate::model::Task) -> Self {
+        let started = std::time::Instant::now();
         if !app.cfg.study.enabled {
-            return Self { handle: None };
+            return Self {
+                handle: None,
+                started,
+                sent: Default::default(),
+                flush: None,
+            };
         }
         let app = app.clone();
         let course = task.course_id.clone();
         let task_id = task.id.clone();
         let every = app.cfg.study.report_secs.max(5);
+        let sent = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let counter = sent.clone();
+        let loop_app = app.clone();
+        let loop_course = course.clone();
+        let loop_task = task_id.clone();
+        let loop_started = started;
         let handle = tokio::spawn(async move {
-            let mut sent = 0u64;
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(every)).await;
                 if crate::study::report(&app, &course, &task_id, every)
@@ -412,13 +451,27 @@ impl StudyTimer {
         });
         Self {
             handle: Some(handle),
+            started,
+            sent,
+            flush: Some((app.clone(), course, task_id)),
         }
     }
 
-    async fn stop(mut self) {
+    async fn stop(mut self) -> u64 {
         if let Some(h) = self.handle.take() {
             h.abort();
         }
+        let elapsed = self.started.elapsed().as_secs();
+        let reported = self.sent.load(std::sync::atomic::Ordering::Relaxed);
+        let remainder = elapsed.saturating_sub(reported);
+        if remainder > 0 {
+            if let Some((app, course, task_id)) = self.flush.take() {
+                if report_retry(&app, &course, &task_id, remainder).await {
+                    eprintln!("study[{task_id}] +{remainder}s (tail)");
+                }
+            }
+        }
+        elapsed
     }
 }
 
@@ -430,9 +483,14 @@ async fn dwell(app: &App, task: &crate::model::Task) {
         let mut rng = rand::rng();
         let factor =
             rng.random_range(app.cfg.pace.media_factor_min..=app.cfg.pace.media_factor_max);
-        d = Duration::from_secs_f32(d.as_secs_f32() * factor);
+        wanted = (wanted as f32 * factor).round() as u64;
     }
-    tokio::time::sleep(d).await;
+    let cap = app.cfg.pace.max_task_dwell_secs;
+    if cap > 0 {
+        wanted = wanted.min(cap);
+    }
+    tokio::time::sleep(Duration::from_secs(wanted)).await;
+    wanted
 }
 
 async fn enrich_media(
@@ -616,4 +674,18 @@ fn simple_pdf(text: &str) -> Vec<u8> {
         objects.len() + 1
     ));
     out.into_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distributes_unit_targets_across_tasks() {
+        let counts = HashMap::from([("u1".to_string(), 4), ("u2".to_string(), 2)]);
+        let durations = HashMap::from([("u1".to_string(), 800), ("u2".to_string(), 0)]);
+        let targets = distribute_targets(&counts, &durations);
+        assert_eq!(targets.get("u1"), Some(&200));
+        assert!(!targets.contains_key("u2"));
+    }
 }

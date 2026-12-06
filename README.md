@@ -28,7 +28,7 @@ cp config.example.toml config.toml
 # 填账号，或 export UNIPUS_USERNAME / UNIPUS_PASSWORD
 target/debug/unipus-pilot login
 target/debug/unipus-pilot courses
-target/debug/unipus-pilot auto --dry-run   # 先预演全部开放任务
+target/debug/unipus-pilot auto --dry-run   # 预演：抓题算答案，显示预计停留，跳过提交
 target/debug/unipus-pilot auto             # 实际完成
 # 结课教材加 --redo --include-expired 重做旧任务
 target/debug/unipus-pilot http --port 8765  # 需 UNIPUS_HTTP_TOKEN
@@ -62,6 +62,7 @@ printf '%s\n' '{"tool":"list_courses"}' | target/debug/unipus-pilot api
 
 - `UNIPUS_USERNAME` / `UNIPUS_PASSWORD`
 - `[ai]` `base_url`、`model`、`api_key_env` / `api_key`；OpenRouter 默认读取 `OPENROUTER_API_KEY` 或 `run/openrouter.key`
+- `[pace]` 停留、间隔与时长校准；`calibrate_duration` 默认开启，按单元目标时长分摊到任务
 - `[study]` `enabled`、`report_secs`、`keepalive_secs`
 - `[http]` 空 `user_agent` 时按会话轮换独立 UA 与 client hints
 - `[hosts]` 可覆盖 SSO/主站/内容/社区/七牛地址，便于本地 Mock 回归
